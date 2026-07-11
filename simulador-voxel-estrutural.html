@@ -1,0 +1,958 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Simulador Estrutural Voxel</title>
+<style>
+  :root{
+    --painel:#22292EEB; --linha:#3A444B; --texto:#E8ECEE; --texto2:#9AA7AE;
+    --ok:#4CAF7A; --alerta:#E8B430; --falha:#D3442C; --acao:#DE8F3C; --peca:#4A6FA5;
+    --mono:ui-monospace,'SF Mono','Cascadia Mono',Menlo,Consolas,monospace;
+    --sans:-apple-system,'Segoe UI',Roboto,'Helvetica Neue',sans-serif;
+  }
+  *{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{width:100%;height:100%;overflow:hidden;font-family:var(--sans);background:#DDE3E7}
+  canvas{display:block;touch-action:none}
+
+  .painel{position:fixed;background:var(--painel);border:1px solid var(--linha);
+    border-radius:10px;color:var(--texto);backdrop-filter:blur(6px);z-index:10}
+
+  #titulo{top:10px;left:10px;padding:7px 12px;font-family:var(--mono);
+    font-size:11px;letter-spacing:.14em;color:var(--texto2)}
+  #titulo b{color:var(--texto);letter-spacing:.1em}
+
+  #hud{top:10px;right:10px;padding:7px 12px;font-family:var(--mono);font-size:11px;
+    color:var(--texto2);text-align:right;line-height:1.6}
+  #hud b{color:var(--texto)}
+
+  /* ---- controles: no desktop, coluna fixa em cima à esquerda ---- */
+  #dock{display:contents}
+  #controles{position:fixed;top:56px;left:10px;z-index:10;
+    display:flex;flex-direction:column;gap:8px;min-width:158px}
+  #controles>.painel{position:static}
+  #modos,#pecas,#acoes{display:flex;flex-direction:column;gap:6px;padding:6px}
+  #modos button,#pecas button,#acoes button{
+    background:transparent;border:1px solid var(--linha);border-radius:7px;
+    color:var(--texto);font-family:var(--sans);font-size:12.5px;padding:8px 12px;
+    cursor:pointer;text-align:left;width:100%}
+  #modos button.ativo{background:var(--acao);border-color:var(--acao);color:#1B2126;font-weight:600}
+  #modos button[data-m="remover"].ativo{background:var(--falha);border-color:var(--falha);color:#fff}
+  #modos button[data-m="mover"].ativo{background:var(--peca);border-color:#5E86BE;color:#fff}
+  #pecas button.ligado,#acoes button.ligado{background:#33507A;border-color:#4A6FA5;color:#fff}
+  #bSim.ligado{background:var(--ok);border-color:var(--ok);color:#12241A}
+  #pecas .sub{font-family:var(--mono);font-size:9.5px;color:var(--texto2);
+    letter-spacing:.1em;padding:0 2px 1px}
+
+  #materiais{position:fixed;bottom:10px;left:50%;transform:translateX(-50%);
+    max-width:min(96vw,720px);padding:8px 10px 6px}
+  #chips{display:flex;gap:6px;overflow-x:auto;padding-bottom:6px;scrollbar-width:none}
+  #chips::-webkit-scrollbar{display:none}
+  .chip{flex:0 0 auto;display:flex;align-items:center;gap:7px;padding:7px 11px;
+    border:1px solid var(--linha);border-radius:7px;background:transparent;color:var(--texto);
+    font-size:12.5px;cursor:pointer;white-space:nowrap}
+  .chip .cor{width:13px;height:13px;border-radius:3px;border:1px solid #0006}
+  .chip.ativo{border-color:var(--acao);background:#DE8F3C22}
+  #props{font-family:var(--mono);font-size:10.5px;color:var(--texto2);
+    padding-top:6px;border-top:1px solid var(--linha);line-height:1.5}
+  #props b{color:var(--texto)}
+  #tamanhos{display:flex;gap:6px;margin-bottom:7px}
+  #tamanhos button{flex:1;background:transparent;border:1px solid var(--linha);
+    border-radius:7px;color:var(--texto);font-size:12px;padding:6px 8px;cursor:pointer}
+  #tamanhos button.ativo{background:var(--acao);border-color:var(--acao);color:#1B2126;font-weight:600}
+
+  /* ---- barra de manuseio de peça (contextual) ---- */
+  #manip{top:56px;left:50%;transform:translateX(-50%);display:none;gap:6px;padding:6px}
+  #manip.on{display:flex}
+  #manip button{background:transparent;border:1px solid var(--linha);border-radius:8px;
+    color:var(--texto);font-size:15px;width:42px;height:40px;cursor:pointer}
+  #manip #mOk{border-color:var(--ok);color:var(--ok)}
+  #manip #mNo{border-color:var(--falha);color:var(--falha)}
+  #manip #mOk.off{opacity:.35}
+
+  #toast{top:104px;left:50%;transform:translateX(-50%);padding:7px 12px;
+    font-family:var(--mono);font-size:11.5px;display:none;max-width:88vw;text-align:center}
+  #toast.on{display:block}
+
+  #banco{bottom:96px;left:50%;transform:translateX(-50%);padding:10px 12px;display:none;
+    min-width:240px;max-width:92vw;max-height:60vh;overflow:auto}
+  #banco.on{display:block}
+  #banco .cab{font-family:var(--mono);font-size:10.5px;letter-spacing:.12em;color:var(--texto2);
+    display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}
+  #banco .cab span{cursor:pointer;font-size:13px}
+  #bcSalvar{width:100%;background:transparent;border:1px solid var(--ok);border-radius:7px;
+    color:var(--ok);font-size:12.5px;padding:8px;cursor:pointer;margin-bottom:8px}
+  #bcLista{display:flex;flex-direction:column;gap:5px}
+  #bcLista .item{display:flex;gap:5px}
+  #bcLista .carregar{flex:1;background:transparent;border:1px solid var(--linha);border-radius:7px;
+    color:var(--texto);font-size:12px;padding:8px;cursor:pointer;text-align:left}
+  #bcLista .del{width:38px;border:1px solid var(--linha);border-radius:7px;background:transparent;
+    color:var(--falha);cursor:pointer;font-size:12px}
+  #bcLista .vazio{font-family:var(--mono);font-size:11px;color:var(--texto2);padding:6px 2px}
+
+  #inspecao{bottom:96px;left:50%;transform:translateX(-50%);padding:10px 14px;
+    font-family:var(--mono);font-size:11.5px;line-height:1.7;display:none;min-width:230px}
+  #inspecao .fechar{position:absolute;top:6px;right:10px;cursor:pointer;color:var(--texto2)}
+  #inspecao .barra{height:5px;border-radius:3px;background:#141A1E;margin-top:5px;overflow:hidden}
+  #inspecao .barra i{display:block;height:100%;border-radius:3px}
+
+  #aviso{top:56px;right:10px;padding:8px 12px;font-size:12px;color:var(--falha);
+    font-family:var(--mono);display:none;border-color:var(--falha)}
+
+  #ajuda{bottom:10px;left:10px;padding:6px 10px;font-size:10.5px;color:var(--texto2);
+    font-family:var(--mono);line-height:1.6;max-width:340px}
+
+  /* ================= MOBILE: tudo empilhado num dock inferior automático ================= */
+  @media (max-width:640px){
+    #ajuda{display:none}
+    #dock{display:flex;flex-direction:column;gap:8px;
+      position:fixed;left:8px;right:8px;bottom:8px;top:auto;z-index:10}
+    #controles{position:static;top:auto;left:auto;min-width:0;gap:6px}
+    #controles>.painel,#materiais{position:static}
+    #materiais{left:auto;right:auto;transform:none;max-width:none;width:auto}
+    #modos,#pecas,#acoes{flex-direction:row;flex-wrap:wrap}
+    #modos button,#pecas button,#acoes button{
+      flex:1 1 30%;min-width:0;text-align:center;padding:9px 4px;font-size:11px;white-space:nowrap}
+    #pecas .sub{flex:1 1 100%;text-align:center}
+    #inspecao{left:8px;right:8px;top:52px;bottom:auto;transform:none;min-width:0}
+    #banco{left:8px;right:8px;top:52px;bottom:auto;transform:none;max-width:none;max-height:64vh}
+    #manip{top:auto;bottom:calc(50% - 20px)}
+  }
+</style>
+</head>
+<body>
+<div id="titulo" class="painel"><b>SIMULADOR ESTRUTURAL</b> · GRADE 0,25 m</div>
+<div id="hud" class="painel">blocos <b id="hNum">0</b> · massa <b id="hMassa">0,0 t</b><br>peças <b id="hPec">0</b> · pico <b id="hPico">—</b></div>
+
+<div id="dock">
+  <div id="controles">
+    <div id="modos" class="painel">
+      <button data-m="construir" class="ativo">▦ Construir</button>
+      <button data-m="remover">✕ Apagar bloco</button>
+      <button data-m="mover">✥ Mover peça</button>
+      <button data-m="inspecionar">⌖ Inspecionar</button>
+    </div>
+    <div id="pecas" class="painel">
+      <span class="sub">PEÇAS</span>
+      <button id="bFormar">⬡ Formar peça</button>
+      <button id="bCopiar">⧉ Copiar peça</button>
+      <button id="bColar">⿻ Colar peça</button>
+      <button id="bBanco">☰ Banco de peças</button>
+      <button id="bSim">▶ Simular física</button>
+    </div>
+    <div id="acoes" class="painel">
+      <button id="bTensao">Raio-X de tensões</button>
+      <button id="bDemo">Demonstração</button>
+      <button id="bLimpar">Limpar tudo</button>
+    </div>
+  </div>
+
+  <div id="materiais" class="painel">
+    <div id="tamanhos">
+      <button data-sz="2" class="ativo">◻ Cubo 0,5 m</button>
+      <button data-sz="1">▫ Cubo 0,25 m</button>
+    </div>
+    <div id="chips"></div>
+    <div id="props"></div>
+  </div>
+</div>
+
+<div id="manip" class="painel">
+  <button id="mRot" title="girar 90°">⟳</button>
+  <button id="mUp" title="subir">▲</button>
+  <button id="mDown" title="descer">▼</button>
+  <button id="mOk" title="encaixar">✓</button>
+  <button id="mNo" title="cancelar">✕</button>
+</div>
+
+<div id="toast" class="painel"></div>
+<div id="aviso" class="painel">⚠ colapso estrutural</div>
+
+<div id="banco" class="painel">
+  <div class="cab">BANCO DE PEÇAS <span id="bcFechar">✕</span></div>
+  <button id="bcSalvar">＋ Salvar peça selecionada</button>
+  <div id="bcLista"></div>
+</div>
+
+<div id="inspecao" class="painel">
+  <span class="fechar" id="iFechar">✕</span>
+  <div id="iCorpo"></div>
+</div>
+
+<div id="ajuda" class="painel">arrastar: orbitar · botão direito: mover vista · roda/pinça: zoom · clique: ação do modo · clique-direito num bloco: apaga só ele</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/cannon.js/0.6.2/cannon.min.js"></script>
+<script>
+'use strict';
+/* ================= MATERIAIS (valores de engenharia, projeto/característicos) ================
+   rho kg/m³ · fc = resistência à compressão (Pa) · ft = tração/flexão (Pa)                     */
+const MAT = {
+  madeira:{nome:'Madeira (pinho)', cor:0xB07B4F, rho:500,  fc:40e6,  ft:40e6,
+    nota:'leve e excepcional à flexão — melhor relação resistência/peso'},
+  concreto:{nome:'Concreto simples',cor:0x9BA0A3, rho:2400, fc:30e6,  ft:2e6,
+    nota:'ótimo à compressão, frágil à tração (sem armadura)'},
+  tijolo:{nome:'Alvenaria', cor:0xB3502E, rho:1800, fc:15e6,  ft:0.3e6,
+    nota:'a junta de argamassa governa: quase nenhuma tração'},
+  aco:{nome:'Aço estrutural', cor:0x5E6E7E, rho:7850, fc:250e6, ft:250e6,
+    nota:'dúctil e isotrópico — resiste igual em todas as direções'},
+  vidro:{nome:'Vidro recozido', cor:0x9FD3DA, rho:2500, fc:100e6, ft:2e6, alfa:0.55,
+    nota:'frágil: microdefeitos limitam a tração real'},
+  gelo:{nome:'Gelo', cor:0xCFEBF5, rho:917,  fc:5e6,   ft:0.7e6, alfa:0.85,
+    nota:'fraco e quebradiço — construa por sua conta e risco'}
+};
+
+/* ================= CONSTANTES ================= */
+const S = 0.5;                 // passo da grade de exibição (m)
+const B = 0.25;                // aresta base dos blocos (grade fina, m)
+const G = 9.81;
+const GRID = 26;               // divisões da grade de exibição (13 m)
+const FGRID = 26, FALT = 60;   // meia-largura e altura do canteiro em células finas
+
+/* ================= CENA ================= */
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0xDDE3E7);
+scene.fog = new THREE.Fog(0xDDE3E7, 30, 90);
+
+const camera = new THREE.PerspectiveCamera(50, innerWidth/innerHeight, 0.1, 300);
+const renderer = new THREE.WebGLRenderer({antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.setSize(innerWidth, innerHeight);
+document.body.appendChild(renderer.domElement);
+
+scene.add(new THREE.HemisphereLight(0xF2F6F8, 0x8A8F93, 0.95));
+const sol = new THREE.DirectionalLight(0xFFF4E0, 0.75);
+sol.position.set(14, 24, 9); scene.add(sol);
+
+const gridH = new THREE.GridHelper(GRID*S, GRID, 0xAFB8BD, 0xC5CDD1);
+gridH.position.y = 0.001; scene.add(gridH);
+const chao = new THREE.Mesh(
+  new THREE.PlaneGeometry(GRID*S, GRID*S),
+  new THREE.MeshLambertMaterial({color:0xCBD2D6}));
+chao.rotation.x = -Math.PI/2; scene.add(chao);
+
+/* câmera orbital própria (r128 sem OrbitControls) */
+const alvo = new THREE.Vector3(0, 2.2, 0);
+let teta = 0.85, fi = 1.05, raio = 18;
+function posCam(){
+  camera.position.set(
+    alvo.x + raio*Math.sin(fi)*Math.cos(teta),
+    alvo.y + raio*Math.cos(fi),
+    alvo.z + raio*Math.sin(fi)*Math.sin(teta));
+  camera.lookAt(alvo);
+}
+posCam();
+
+/* ================= MUNDO FÍSICO (cannon.js) ================= */
+const mundo = new CANNON.World();
+mundo.gravity.set(0, -G, 0);
+mundo.broadphase = new CANNON.SAPBroadphase(mundo);
+mundo.allowSleep = true;
+const fChao  = new CANNON.Material('chao');
+const fBloco = new CANNON.Material('bloco');
+mundo.addContactMaterial(new CANNON.ContactMaterial(fChao,  fBloco, {friction:0.55, restitution:0.16}));
+mundo.addContactMaterial(new CANNON.ContactMaterial(fBloco, fBloco, {friction:0.42, restitution:0.10}));
+const corpoChao = new CANNON.Body({mass:0, material:fChao, shape:new CANNON.Plane()});
+corpoChao.quaternion.setFromAxisAngle(new CANNON.Vec3(1,0,0), -Math.PI/2);
+mundo.addBody(corpoChao);
+
+/* ================= ESTADO (modelo por-bloco sobre grade fina) ================= */
+const blocos = new Map();     // id -> {mat, sz(1|2), o:[fx,fy,fz], peca, mesh, corpo, w(N)}
+const occ = new Map();        // "fx,fy,fz" -> id
+let seq = 0, pecaSeq = 0;
+let simular = false, manip = null;
+const grupo = new THREE.Group(); scene.add(grupo);
+const geo1 = new THREE.BoxGeometry(B*0.97, B*0.97, B*0.97), ar1 = new THREE.EdgesGeometry(geo1);
+const geo2 = new THREE.BoxGeometry(2*B*0.985, 2*B*0.985, 2*B*0.985), ar2 = new THREE.EdgesGeometry(geo2);
+let modo = 'construir', matSel = 'madeira', tamSel = 2, heatmap = false;
+let utilRes = new Map();
+const escombros = [];
+const DIRS = [[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1]];
+const K = (x,y,z)=>x+','+y+','+z;
+const cells = (o,sz)=>{ const a=[]; for(let x=0;x<sz;x++)for(let y=0;y<sz;y++)for(let z=0;z<sz;z++) a.push([o[0]+x,o[1]+y,o[2]+z]); return a; };
+const centro = b=>[(b.o[0]+b.sz/2)*B, (b.o[1]+b.sz/2)*B, (b.o[2]+b.sz/2)*B];
+
+function addBloco(fx,fy,fz,sz,mat,peca=0){
+  const o=[fx,fy,fz];
+  for(const [x,y,z] of cells(o,sz)){
+    if(y<0 || y>=FALT || x< -FGRID || x>=FGRID || z< -FGRID || z>=FGRID) return false;
+    if(occ.has(K(x,y,z))) return false;                 // sem sobreposição
+  }
+  const id=++seq, m=MAT[mat], L=sz*B, c=centro({o,sz});
+  const mesh=new THREE.Mesh(sz===2?geo2:geo1, new THREE.MeshLambertMaterial({
+    color:m.cor, transparent:!!m.alfa, opacity:m.alfa||1 }));
+  mesh.position.set(c[0],c[1],c[2]);
+  const edge=new THREE.LineSegments(sz===2?ar2:ar1,
+    new THREE.LineBasicMaterial({color:0x000000, transparent:true, opacity:0.18}));
+  edge.visible = (peca===0);           // peça formada usa contorno mesclado
+  mesh.add(edge);
+  mesh.userData.id=id;
+  grupo.add(mesh);
+  const corpo=new CANNON.Body({mass:0, material:fBloco,
+    shape:new CANNON.Box(new CANNON.Vec3(L/2,L/2,L/2)),
+    position:new CANNON.Vec3(c[0],c[1],c[2])});
+  mundo.addBody(corpo);
+  blocos.set(id, {mat, sz, o, peca, mesh, edge, corpo, w:m.rho*L*L*L*G});
+  for(const [x,y,z] of cells(o,sz)) occ.set(K(x,y,z), id);
+  return true;
+}
+function delBloco(id){
+  const b=blocos.get(id); if(!b) return;
+  grupo.remove(b.mesh); b.mesh.material.dispose();
+  mundo.removeBody(b.corpo);
+  for(const [x,y,z] of cells(b.o,b.sz)) occ.delete(K(x,y,z));
+  blocos.delete(id);
+}
+
+/* ================= SOLVER ESTRUTURAL =================
+   Modelo por-bloco sobre grade fina. Blocos de 0,25 e 0,5 m convivem.
+   1) Adjacência via ocupação: ligação "vertical" (dy≠0) → carga axial (custo 0);
+      lateral → custo 1 (cria alavanca). 2) Conectividade ao solo → soltos caem.
+   3) Dijkstra 0/1 folha→raiz; M += N·d (d = distância horizontal real entre centroides).
+   4) Seção por bloco A=(sz·B)², W=(sz·B)³/6; checa compressão, tração e flexão.        */
+function vizinhos(id){
+  const b=blocos.get(id), out=new Map();
+  for(const [cx,cy,cz] of cells(b.o,b.sz)){
+    for(const [dx,dy,dz] of DIRS){
+      const oid=occ.get(K(cx+dx,cy+dy,cz+dz));
+      if(oid!==undefined && oid!==id)
+        out.set(oid, (out.get(oid)||false) || dy!==0);
+    }
+  }
+  return out;
+}
+function resolver(){
+  const ids=[...blocos.keys()];
+  if(!ids.length) return {falhas:[], soltos:[], res:new Map()};
+
+  const adj=new Map();
+  for(const id of ids) adj.set(id, vizinhos(id));
+
+  const lig=new Set(), fila=[];
+  for(const id of ids){ if(blocos.get(id).o[1]===0){ lig.add(id); fila.push(id);} }
+  for(let i=0;i<fila.length;i++)
+    for(const [nb] of adj.get(fila[i]))
+      if(!lig.has(nb)){ lig.add(nb); fila.push(nb); }
+  const soltos=ids.filter(id=>!lig.has(id));
+
+  const dist=new Map(), pai=new Map(), ordem=[], baldes=[[]];
+  for(const id of lig){ if(blocos.get(id).o[1]===0){ dist.set(id,0); baldes[0].push(id);} }
+  const feito=new Set();
+  for(let d=0; d<baldes.length; d++){
+    const b=baldes[d]; if(!b) continue;
+    for(let i=0;i<b.length;i++){
+      const n=b[i];
+      if(feito.has(n) || dist.get(n)!==d) continue;
+      feito.add(n); ordem.push(n);
+      for(const [m,vert] of adj.get(n)){
+        if(!lig.has(m) || feito.has(m)) continue;
+        const c=d+(vert?0:1);
+        if(c < (dist.has(m)?dist.get(m):Infinity)){
+          dist.set(m,c); pai.set(m,n);
+          (baldes[c]=baldes[c]||[]).push(m);
+        }
+      }
+    }
+  }
+
+  const N=new Map(), M=new Map();
+  for(const id of ordem){ N.set(id, blocos.get(id).w); M.set(id,0); }
+  for(let i=ordem.length-1; i>=0; i--){
+    const n=ordem[i], p=pai.get(n);
+    if(p===undefined) continue;
+    const cn=centro(blocos.get(n)), cp=centro(blocos.get(p));
+    const d=Math.hypot(cn[0]-cp[0], cn[2]-cp[2]);
+    N.set(p, N.get(p)+N.get(n));
+    M.set(p, M.get(p)+M.get(n)+N.get(n)*d);
+  }
+
+  const res=new Map(), falhas=[];
+  for(const id of ordem){
+    const b=blocos.get(id), mat=MAT[b.mat], L=b.sz*B;
+    const area=L*L, smod=L*L*L/6, p=pai.get(id);
+    const tracao = p!==undefined ? centro(blocos.get(p))[1] > centro(b)[1] : false;
+    const sAx=N.get(id)/area;
+    const uc=tracao?0:sAx/mat.fc;
+    const ut=tracao?sAx/mat.ft:0;
+    const ub=M.get(id)/(mat.ft*smod);
+    const u=Math.max(uc,ut,ub);
+    res.set(id, {u, N:N.get(id), M:M.get(id), tracao, uc, ut, ub});
+    if(u>1) falhas.push(id);
+  }
+  return {falhas, soltos, res};
+}
+
+/* avaliar = calcula tensões sem colapsar (montagem congelada);
+   rodarFisica = avalia e derruba soltos/falhas em cascata (modo simular). */
+function avaliar(){ const r=resolver(); utilRes=r.res; pintar(); reconstruirArestas(); hud(); }
+function atualizar(){ if(simular) rodarFisica(); else avaliar(); }
+
+let fisicaAgendada = null;
+function rodarFisica(){
+  clearTimeout(fisicaAgendada);
+  const r = resolver();
+  utilRes = r.res;
+  pintar();
+  reconstruirArestas();
+  const mortos = [...new Set([...r.soltos, ...r.falhas])];
+  if(mortos.length){
+    document.getElementById('aviso').style.display = 'block';
+    for(const k of mortos) virarEscombro(k);
+    fisicaAgendada = setTimeout(rodarFisica, 170);
+  } else {
+    setTimeout(()=>document.getElementById('aviso').style.display='none', 900);
+  }
+  hud();
+}
+
+function virarEscombro(id){
+  const b=blocos.get(id); if(!b) return;
+  const mesh=b.mesh, L=b.sz*B;
+  grupo.remove(mesh); scene.add(mesh);
+  mesh.material.color.lerp(new THREE.Color(0xD3442C), 0.22);
+  mundo.removeBody(b.corpo);
+  for(const [x,y,z] of cells(b.o,b.sz)) occ.delete(K(x,y,z));
+  const corpo=new CANNON.Body({
+    mass: MAT[b.mat].rho * L*L*L,
+    material: fBloco, shape:new CANNON.Box(new CANNON.Vec3(L/2,L/2,L/2)),
+    position: new CANNON.Vec3(mesh.position.x, mesh.position.y, mesh.position.z),
+    linearDamping: 0.01, angularDamping: 0.2});
+  corpo.velocity.set((Math.random()-0.5)*0.5, 0, (Math.random()-0.5)*0.5);
+  corpo.angularVelocity.set((Math.random()-0.5)*1.6, (Math.random()-0.5)*1.6, (Math.random()-0.5)*1.6);
+  corpo.allowSleep=true; corpo.sleepSpeedLimit=0.2; corpo.sleepTimeLimit=0.8;
+  mundo.addBody(corpo);
+  escombros.push({mesh, corpo});
+  if(escombros.length > 160) removerEscombro(0);
+  blocos.delete(id);
+}
+function removerEscombro(i){
+  const d = escombros[i];
+  mundo.removeBody(d.corpo);
+  scene.remove(d.mesh); d.mesh.material.dispose();
+  escombros.splice(i, 1);
+}
+
+/* ================= COR / HEATMAP ================= */
+const cOk = new THREE.Color(0x3F9D5A), cMeio = new THREE.Color(0xE8B430), cRuim = new THREE.Color(0xD3442C);
+function corUtil(u){
+  const c = new THREE.Color();
+  return u < 0.5 ? c.copy(cOk).lerp(cMeio, u/0.5) : c.copy(cMeio).lerp(cRuim, Math.min((u-0.5)/0.5,1));
+}
+function pintar(){
+  for(const [id,b] of blocos){
+    if(heatmap){
+      const r = utilRes.get(id);
+      b.mesh.material.color.copy(corUtil(r ? r.u : 0));
+      b.mesh.material.opacity = 1; b.mesh.material.transparent = false;
+    } else {
+      const m = MAT[b.mat];
+      b.mesh.material.color.setHex(m.cor);
+      b.mesh.material.transparent = !!m.alfa;
+      b.mesh.material.opacity = m.alfa || 1;
+    }
+    b.mesh.material.needsUpdate = true;
+  }
+}
+
+/* ================= CONTORNO MESCLADO DAS PEÇAS =================
+   Ao formar, some com as arestas internas E com as emendas coplanares, deixando
+   só as arestas reais (feature-edges). Regra por aresta unitária: das 4 células
+   ao redor, n preenchidas → n∈{1,3} desenha; n==2 diagonal desenha; senão descarta. */
+let pecaEdges = [];
+function regraAresta(A,B,C,D){
+  const n=(A?1:0)+(B?1:0)+(C?1:0)+(D?1:0);
+  if(n===0||n===4) return false;
+  if(n===2) return (A&&D&&!B&&!C)||(B&&C&&!A&&!D);   // só diagonal (canto entre 2 cubos)
+  return true;                                        // n==1 (convexa) ou n==3 (côncava)
+}
+function arestasDaPeca(F){                            // F: Set de "i,j,k" (células finas)
+  const has=(i,j,k)=>F.has(i+','+j+','+k);
+  const segs=[], visto=new Set();
+  const addX=(i,Y,Z)=>{ const k='X'+i+'_'+Y+'_'+Z; if(visto.has(k))return; visto.add(k);
+    if(regraAresta(has(i,Y-1,Z-1),has(i,Y,Z-1),has(i,Y-1,Z),has(i,Y,Z)))
+      segs.push(i*B,Y*B,Z*B,(i+1)*B,Y*B,Z*B); };
+  const addY=(X,j,Z)=>{ const k='Y'+X+'_'+j+'_'+Z; if(visto.has(k))return; visto.add(k);
+    if(regraAresta(has(X-1,j,Z-1),has(X,j,Z-1),has(X-1,j,Z),has(X,j,Z)))
+      segs.push(X*B,j*B,Z*B,X*B,(j+1)*B,Z*B); };
+  const addZ=(X,Y,k2)=>{ const k='Z'+X+'_'+Y+'_'+k2; if(visto.has(k))return; visto.add(k);
+    if(regraAresta(has(X-1,Y-1,k2),has(X,Y-1,k2),has(X-1,Y,k2),has(X,Y,k2)))
+      segs.push(X*B,Y*B,k2*B,X*B,Y*B,(k2+1)*B); };
+  for(const key of F){
+    const [i,j,k]=key.split(',').map(Number);
+    addX(i,j,k);addX(i,j+1,k);addX(i,j,k+1);addX(i,j+1,k+1);
+    addY(i,j,k);addY(i+1,j,k);addY(i,j,k+1);addY(i+1,j,k+1);
+    addZ(i,j,k);addZ(i+1,j,k);addZ(i,j+1,k);addZ(i+1,j+1,k);
+  }
+  return segs;
+}
+function reconstruirArestas(){
+  for(const l of pecaEdges){ scene.remove(l); l.geometry.dispose(); l.material.dispose(); }
+  pecaEdges=[];
+  const porPeca=new Map();
+  for(const [id,b] of blocos){
+    b.edge.visible = (b.peca===0);
+    // peça formada: preenche a célula inteira (sem folga → some a "aresta" entre blocos);
+    // bloco solto: mantém a folga da geometria (grade visível para construir).
+    const fill = b.sz===2 ? 1/0.985 : 1/0.97;
+    b.mesh.scale.setScalar(b.peca>0 ? fill : 1);
+    if(b.peca>0){
+      let F=porPeca.get(b.peca); if(!F){ F=new Set(); porPeca.set(b.peca,F); }
+      for(const [x,y,z] of cells(b.o,b.sz)) F.add(x+','+y+','+z);
+    }
+  }
+  for(const [,F] of porPeca){
+    const segs=arestasDaPeca(F); if(!segs.length) continue;
+    const g=new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(segs,3));
+    const line=new THREE.LineSegments(g,
+      new THREE.LineBasicMaterial({color:0x10151A, transparent:true, opacity:0.5}));
+    scene.add(line); pecaEdges.push(line);
+  }
+}
+
+/* ================= HUD / PAINÉIS ================= */
+function hud(){
+  let massa = 0, pico = 0; const pcs = new Set();
+  for(const [id,b] of blocos){
+    const L = b.sz*B; massa += MAT[b.mat].rho * L*L*L;
+    if(b.peca>0) pcs.add(b.peca);
+    const r = utilRes.get(id); if(r && r.u > pico) pico = r.u;
+  }
+  document.getElementById('hNum').textContent = blocos.size;
+  document.getElementById('hPec').textContent = pcs.size;
+  document.getElementById('hMassa').textContent = (massa/1000).toFixed(1).replace('.',',')+' t';
+  const el = document.getElementById('hPico');
+  el.textContent = (blocos.size && utilRes.size) ? Math.round(pico*100)+'%' : '—';
+  el.style.color = pico>0.8 ? 'var(--falha)' : pico>0.5 ? 'var(--alerta)' : 'var(--ok)';
+}
+
+function montarChips(){
+  const box = document.getElementById('chips');
+  for(const id in MAT){
+    const b = document.createElement('button');
+    b.className = 'chip' + (id===matSel?' ativo':'');
+    b.innerHTML = `<span class="cor" style="background:#${MAT[id].cor.toString(16).padStart(6,'0')}"></span>${MAT[id].nome}`;
+    b.onclick = ()=>{ matSel = id;
+      box.querySelectorAll('.chip').forEach(c=>c.classList.remove('ativo'));
+      b.classList.add('ativo'); props(); };
+    box.appendChild(b);
+  }
+  props();
+}
+function props(){
+  const m = MAT[matSel];
+  document.getElementById('props').innerHTML =
+    `ρ <b>${m.rho}</b> kg/m³ · compressão <b>${m.fc/1e6}</b> MPa · tração/flexão <b>${m.ft/1e6}</b> MPa<br><span style="color:var(--texto2)">${m.nota}</span>`;
+}
+
+function inspecionar(id){
+  const b = blocos.get(id), r = utilRes.get(id);
+  if(!b) return;
+  const m = MAT[b.mat];
+  const u = r ? r.u : 0;
+  const cor = u>0.8 ? 'var(--falha)' : u>0.5 ? 'var(--alerta)' : 'var(--ok)';
+  const modoDom = !r ? '—' : r.ub>=r.uc && r.ub>=r.ut ? 'flexão' : r.ut>r.uc ? 'tração' : 'compressão';
+  document.getElementById('iCorpo').innerHTML =
+    `<b>${m.nome}</b> · cubo ${(b.sz*B).toString().replace('.',',')} m` +
+    (b.peca>0 ? ` · peça ${b.peca}` : '') + `<br>` +
+    `carga axial: <b>${r ? (r.N/1000).toFixed(2).replace('.',',') : '0'} kN</b>` +
+    (r && r.tracao ? ' <span style="color:var(--alerta)">(tração)</span>' : '') + `<br>` +
+    `momento fletor: <b>${r ? (r.M/1000).toFixed(2).replace('.',',') : '0'} kN·m</b><br>` +
+    (r ? `utilização: <b style="color:${cor}">${Math.round(u*100)}%</b> · crítico: ${modoDom}` :
+         `<span style="color:var(--texto2)">rode "Simular física" para ver tensões</span>`) +
+    `<div class="barra"><i style="width:${Math.min(u*100,100)}%;background:${cor}"></i></div>`;
+  document.getElementById('inspecao').style.display = 'block';
+}
+document.getElementById('iFechar').onclick = ()=>document.getElementById('inspecao').style.display='none';
+
+/* ================= PEÇAS: formar, manusear, encaixar ================= */
+function toast(msg){
+  const el=document.getElementById('toast'); el.textContent=msg; el.classList.add('on');
+  clearTimeout(toast._t); toast._t=setTimeout(()=>el.classList.remove('on'), 2000);
+}
+function formar(){
+  const ids=[]; for(const [id,b] of blocos) if(b.peca===0) ids.push(id);
+  if(!ids.length){ toast('Nada para formar — construa blocos soltos primeiro'); return; }
+  const pid=++pecaSeq;
+  for(const id of ids) blocos.get(id).peca=pid;
+  reconstruirArestas(); hud();
+  toast(`Peça ${pid} formada (${ids.length} blocos). Use "Mover peça" para encaixá-la.`);
+}
+
+/* ---- cópia, cola e banco de peças ---- */
+let clip = null;
+const BANCO_KEY = 'voxelBanco_v1';
+function setModo(m){
+  modo=m; fantasma.visible=false;
+  document.querySelectorAll('#modos button').forEach(x=>x.classList.toggle('ativo', x.dataset.m===m));
+}
+function baseDaPeca(pid){
+  const membros=[...blocos.values()].filter(b=>b.peca===pid);
+  const minc=[Math.min(...membros.map(b=>b.o[0])),Math.min(...membros.map(b=>b.o[1])),Math.min(...membros.map(b=>b.o[2]))];
+  return membros.map(b=>({ddx:b.o[0]-minc[0], ddy:b.o[1]-minc[1], ddz:b.o[2]-minc[2], sz:b.sz, mat:b.mat}));
+}
+function pecaSelecionada(){
+  if(manip) return manip.base;                       // peça erguida no manuseio
+  const pcs=new Set(); for(const [,b] of blocos) if(b.peca>0) pcs.add(b.peca);
+  if(pcs.size===1) return baseDaPeca([...pcs][0]);    // atalho: só uma peça existe
+  return null;
+}
+function iniciarManipDeBase(base){
+  if(manip) cancelarManip();
+  setModo('mover');
+  const pid=++pecaSeq;
+  manip={peca:pid, base:base.map(x=>({...x})), rot:0, anchor:[0,0,0], orig:[], valido:true};
+  const [W,D]=footprintManip(); manip.anchor=[-Math.floor(W/2), 0, -Math.floor(D/2)];
+  document.getElementById('manip').classList.add('on');
+  atualizarGhost();
+}
+function copiar(){
+  const src=pecaSelecionada();
+  if(!src){ toast('Para copiar: "Mover peça", toque na peça, depois Copiar'); return; }
+  clip=src.map(x=>({...x}));
+  toast('Peça copiada — toque em "Colar peça"');
+}
+function colar(){
+  if(!clip){ toast('Nada copiado ainda'); return; }
+  iniciarManipDeBase(clip);
+  toast('Cópia na mão: toque no destino · ⟳ girar · ▲▼ altura · ✓ encaixar');
+}
+
+function lerBanco(){ try{ return JSON.parse(localStorage.getItem(BANCO_KEY))||[]; }catch(e){ return []; } }
+function gravarBanco(a){ try{ localStorage.setItem(BANCO_KEY, JSON.stringify(a)); return true; }
+  catch(e){ toast('Armazenamento indisponível (modo privado?)'); return false; } }
+function salvarPeca(){
+  const src=pecaSelecionada();
+  if(!src){ toast('Segure uma peça em "Mover peça" (ou tenha só uma) e salve'); return; }
+  const nome=prompt('Nome da peça:', 'Peça '+(lerBanco().length+1));
+  if(nome===null) return;
+  const arr=lerBanco();
+  arr.push({nome:(nome.trim()||('Peça '+(arr.length+1))), base:src.map(x=>({...x}))});
+  if(gravarBanco(arr)){ renderBanco(); toast('Peça salva no banco'); }
+}
+function carregarDoBanco(i){
+  const p=lerBanco()[i]; if(!p) return;
+  iniciarManipDeBase(p.base);
+  document.getElementById('banco').classList.remove('on');
+  toast(`"${p.nome}" na mão: toque no destino · ⟳ girar · ✓ encaixar`);
+}
+function renderBanco(){
+  const arr=lerBanco(), box=document.getElementById('bcLista'); box.innerHTML='';
+  if(!arr.length){ box.innerHTML='<div class="vazio">nenhuma peça salva ainda</div>'; return; }
+  arr.forEach((p,i)=>{
+    const row=document.createElement('div'); row.className='item';
+    const load=document.createElement('button'); load.className='carregar';
+    load.textContent=`${p.nome} · ${p.base.length} blocos`;
+    load.onclick=()=>carregarDoBanco(i);
+    const del=document.createElement('button'); del.className='del'; del.textContent='✕'; del.title='apagar';
+    del.onclick=()=>{ const a=lerBanco(); a.splice(i,1); gravarBanco(a); renderBanco(); };
+    row.append(load, del); box.append(row);
+  });
+}
+
+/* posicionar a peça por toque (sem arrastar) */
+function posicionarManip(wx, wz, baseY){
+  const [W,D]=footprintManip();
+  manip.anchor[0]=Math.floor(wx/B)-Math.floor(W/2);
+  manip.anchor[2]=Math.floor(wz/B)-Math.floor(D/2);
+  if(baseY!=null) manip.anchor[1]=baseY;             // tocou no topo de um bloco → empilha
+  atualizarGhost();
+}
+function pontoCena(cx,cy){
+  ponteiro.set((cx/innerWidth)*2-1, -(cy/innerHeight)*2+1);
+  ray.setFromCamera(ponteiro, camera);
+  const hits=ray.intersectObjects([...grupo.children, chao], false);
+  if(!hits.length) return null;
+  const h=hits[0];
+  if(h.object===chao) return {x:h.point.x, z:h.point.z, topY:null};
+  const b=blocos.get(h.object.userData.id);
+  if(!b) return {x:h.point.x, z:h.point.z, topY:null};
+  const topo = (h.face && h.face.normal.y>0.5) ? b.o[1]+b.sz : null;
+  return {x:h.point.x, z:h.point.z, topY:topo};
+}
+
+/* rotação 90° em torno da vertical: gira o centro de cada bloco (mantém alinhado à grade) */
+function transformar(base, rot, anchor){
+  const placed = base.map(bl=>{
+    let cx=bl.ddx+bl.sz/2, cz=bl.ddz+bl.sz/2;
+    for(let r=0;r<rot;r++){ const nx=cz, nz=-cx; cx=nx; cz=nz; }
+    return {ox:Math.round(cx-bl.sz/2), oy:bl.ddy, oz:Math.round(cz-bl.sz/2), sz:bl.sz, mat:bl.mat};
+  });
+  const minx=Math.min(...placed.map(p=>p.ox));
+  const minz=Math.min(...placed.map(p=>p.oz));
+  const miny=Math.min(...placed.map(p=>p.oy));
+  return placed.map(p=>({o:[p.ox-minx+anchor[0], p.oy-miny+anchor[1], p.oz-minz+anchor[2]], sz:p.sz, mat:p.mat}));
+}
+let ghostMeshes=[];
+function limparGhost(){ for(const m of ghostMeshes) scene.remove(m); ghostMeshes=[]; }
+function footprintManip(){
+  const l=transformar(manip.base, manip.rot, [0,0,0]);
+  let W=1,D=1; for(const it of l){ W=Math.max(W,it.o[0]+it.sz); D=Math.max(D,it.o[2]+it.sz); }
+  return [W,D];
+}
+function atualizarGhost(){
+  if(!manip) return;
+  const [W,D]=footprintManip();
+  manip.anchor[0]=Math.min(Math.max(manip.anchor[0],-FGRID),FGRID-W);
+  manip.anchor[2]=Math.min(Math.max(manip.anchor[2],-FGRID),FGRID-D);
+  manip.anchor[1]=Math.min(Math.max(manip.anchor[1],0),FALT-1);
+  limparGhost();
+  const lista=transformar(manip.base, manip.rot, manip.anchor);
+  let valido=true;
+  for(const it of lista)
+    for(const [x,y,z] of cells(it.o,it.sz))
+      if(y<0||y>=FALT||x<-FGRID||x>=FGRID||z<-FGRID||z>=FGRID||occ.has(K(x,y,z))) valido=false;
+  manip.valido=valido;
+  const cor = valido? 0x4CAF7A : 0xD3442C;
+  for(const it of lista){
+    const c=centro({o:it.o,sz:it.sz});
+    const m=new THREE.Mesh(it.sz===2?geo2:geo1,
+      new THREE.MeshBasicMaterial({color:cor, transparent:true, opacity:0.55}));
+    m.position.set(c[0],c[1],c[2]); scene.add(m); ghostMeshes.push(m);
+  }
+  document.getElementById('mOk').classList.toggle('off', !valido);
+}
+function iniciarManip(peca){
+  if(manip) return;
+  const ids=[]; for(const [id,b] of blocos) if(b.peca===peca) ids.push(id);
+  if(!ids.length) return;
+  const orig=ids.map(id=>{const b=blocos.get(id); return {o:[...b.o], sz:b.sz, mat:b.mat};});
+  const minc=[Math.min(...orig.map(o=>o.o[0])), Math.min(...orig.map(o=>o.o[1])), Math.min(...orig.map(o=>o.o[2]))];
+  const base=orig.map(o=>({ddx:o.o[0]-minc[0], ddy:o.o[1]-minc[1], ddz:o.o[2]-minc[2], sz:o.sz, mat:o.mat}));
+  for(const id of ids) delBloco(id);
+  manip={peca, base, rot:0, anchor:[...minc], orig, valido:true};
+  document.getElementById('manip').classList.add('on');
+  atualizarGhost();
+  if(!simular) avaliar(); else rodarFisica();
+  toast('Toque no destino · ⟳ girar · ▲▼ altura · ✓ encaixar');
+}
+function confirmarManip(){
+  if(!manip) return;
+  if(!manip.valido){ toast('Encaixe inválido: há sobreposição'); return; }
+  const lista=transformar(manip.base, manip.rot, manip.anchor);
+  for(const it of lista) addBloco(it.o[0],it.o[1],it.o[2],it.sz,it.mat,manip.peca);
+  fimManip(); toast('Peça encaixada');
+}
+function cancelarManip(){
+  if(!manip) return;
+  for(const it of manip.orig) addBloco(it.o[0],it.o[1],it.o[2],it.sz,it.mat,manip.peca);
+  fimManip();
+}
+function fimManip(){
+  manip=null; limparGhost();
+  document.getElementById('manip').classList.remove('on');
+  atualizar();
+}
+function pontoChao(cx,cy){
+  ponteiro.set((cx/innerWidth)*2-1, -(cy/innerHeight)*2+1);
+  ray.setFromCamera(ponteiro, camera);
+  const hit=ray.intersectObject(chao,false);
+  return hit.length ? hit[0].point : null;
+}
+function moverManipPara(pt){
+  const [W,D]=footprintManip();
+  const gx=Math.floor(pt.x/B), gz=Math.floor(pt.z/B);
+  manip.anchor[0]=gx-Math.floor(W/2);
+  manip.anchor[2]=gz-Math.floor(D/2);
+  atualizarGhost();
+}
+
+/* ================= INTERAÇÃO ================= */
+document.querySelectorAll('#modos button').forEach(b=>{
+  b.onclick = ()=>{ if(manip) cancelarManip(); setModo(b.dataset.m); };
+});
+document.querySelectorAll('#tamanhos button').forEach(b=>{
+  b.onclick = ()=>{ tamSel = +b.dataset.sz;
+    document.querySelectorAll('#tamanhos button').forEach(x=>x.classList.remove('ativo'));
+    b.classList.add('ativo'); fantasma.visible = false; };
+});
+document.getElementById('bFormar').onclick = formar;
+document.getElementById('bCopiar').onclick = copiar;
+document.getElementById('bColar').onclick = colar;
+document.getElementById('bBanco').onclick = ()=>{
+  const el=document.getElementById('banco');
+  if(el.classList.toggle('on')) renderBanco();
+};
+document.getElementById('bcFechar').onclick = ()=>document.getElementById('banco').classList.remove('on');
+document.getElementById('bcSalvar').onclick = salvarPeca;
+document.getElementById('bSim').onclick = e=>{
+  simular = !simular;
+  e.target.classList.toggle('ligado', simular);
+  e.target.textContent = simular ? '⏸ Voltar à montagem' : '▶ Simular física';
+  if(simular) rodarFisica();
+  else { clearTimeout(fisicaAgendada); document.getElementById('aviso').style.display='none'; avaliar(); }
+};
+document.getElementById('mRot').onclick  = ()=>{ if(manip){ manip.rot=(manip.rot+1)%4; atualizarGhost(); } };
+document.getElementById('mUp').onclick   = ()=>{ if(manip){ manip.anchor[1]++; atualizarGhost(); } };
+document.getElementById('mDown').onclick = ()=>{ if(manip){ manip.anchor[1]--; atualizarGhost(); } };
+document.getElementById('mOk').onclick   = confirmarManip;
+document.getElementById('mNo').onclick   = cancelarManip;
+
+document.getElementById('bTensao').onclick = e=>{
+  heatmap = !heatmap; e.target.classList.toggle('ligado', heatmap);
+  if(heatmap){ const r=resolver(); utilRes=r.res; hud(); }
+  pintar();
+};
+function limparTudo(){
+  if(manip) fimManip();
+  for(const id of [...blocos.keys()]) delBloco(id);
+  while(escombros.length) removerEscombro(0);
+  utilRes = new Map(); pecaSeq = 0; reconstruirArestas(); hud();
+  document.getElementById('inspecao').style.display='none';
+}
+document.getElementById('bLimpar').onclick = limparTudo;
+document.getElementById('bDemo').onclick = ()=>{
+  limparTudo();
+  simular = true;
+  const bs=document.getElementById('bSim'); bs.classList.add('ligado'); bs.textContent='⏸ Voltar à montagem';
+  const P = (x,y,z,mat)=>addBloco(2*x, 2*y, 2*z, 2, mat);
+  for(let y=0;y<7;y++) P(-3,y,0,'concreto');
+  for(let x=-2;x<=5;x++) P(x,6,0,'tijolo');            // balanço alvenaria: quebra
+  for(let y=0;y<7;y++) P(4,y,3,'madeira');
+  for(let x=4;x>=-4;x--) P(x,6,3,'madeira');           // balanço madeira: aguenta
+  for(let i=0;i<6;i++) for(let j=0;j<2;j++) addBloco(-8+i, 14, 6+j, 1, 'aco');
+  rodarFisica();
+};
+
+const ray = new THREE.Raycaster(), ponteiro = new THREE.Vector2();
+const fantasma = new THREE.Mesh(new THREE.BoxGeometry(1,1,1),
+  new THREE.MeshBasicMaterial({color:0xDE8F3C, transparent:true, opacity:0.35}));
+fantasma.visible = false; scene.add(fantasma);
+function posFantasma(o, sz){
+  const L = sz*B;
+  fantasma.scale.set(L*0.99, L*0.99, L*0.99);
+  fantasma.position.set((o[0]+sz/2)*B, (o[1]+sz/2)*B, (o[2]+sz/2)*B);
+}
+function celulaAlvo(cx, cy){
+  ponteiro.set((cx/innerWidth)*2-1, -(cy/innerHeight)*2+1);
+  ray.setFromCamera(ponteiro, camera);
+  const hits = ray.intersectObjects([...grupo.children, chao], false);
+  if(!hits.length) return null;
+  const h = hits[0];
+  if(h.object === chao){
+    const p = h.point;
+    return {novo:[Math.floor(p.x/B), 0, Math.floor(p.z/B)], sz:tamSel, alvo:null};
+  }
+  const id = h.object.userData.id, b = blocos.get(id);
+  if(!b) return null;
+  const n = [h.face.normal.x, h.face.normal.y, h.face.normal.z];
+  const P = [h.point.x, h.point.y, h.point.z];
+  const min = b.o, max = [b.o[0]+b.sz-1, b.o[1]+b.sz-1, b.o[2]+b.sz-1];
+  const sz = tamSel, o = [0,0,0];
+  for(let a=0; a<3; a++){
+    if(Math.abs(n[a]) > 0.5) o[a] = n[a]>0 ? max[a]+1 : min[a]-sz;
+    else { let t=Math.floor(P[a]/B); o[a]=Math.min(Math.max(t, min[a]-sz+1), max[a]); }
+  }
+  return {novo:o, sz, alvo:id};
+}
+
+/* ponteiros: orbitar/pan/pinça/clique + arrastar peça em manuseio */
+const ativos = new Map();
+let arrastou = false, gesto = null;
+function moverVista(dx, dy){
+  const f = raio * 0.0016;
+  const frente = new THREE.Vector3(); camera.getWorldDirection(frente);
+  const dir = new THREE.Vector3().crossVectors(frente, camera.up).normalize();
+  const cima = new THREE.Vector3().crossVectors(dir, frente).normalize();
+  alvo.addScaledVector(dir, -dx*f).addScaledVector(cima, dy*f);
+  const L = GRID*S/2;
+  alvo.x = Math.min(Math.max(alvo.x, -L), L);
+  alvo.z = Math.min(Math.max(alvo.z, -L), L);
+  alvo.y = Math.min(Math.max(alvo.y, 0.4), 14);
+  posCam();
+}
+renderer.domElement.addEventListener('pointerdown', e=>{
+  ativos.set(e.pointerId, {x:e.clientX, y:e.clientY, botao:e.button});
+  arrastou = false;
+  if(ativos.size === 2){
+    const p = [...ativos.values()];
+    gesto = {d:Math.hypot(p[0].x-p[1].x, p[0].y-p[1].y),
+             mx:(p[0].x+p[1].x)/2, my:(p[0].y+p[1].y)/2};
+    fantasma.visible = false;
+  }
+});
+renderer.domElement.addEventListener('pointermove', e=>{
+  const a = ativos.get(e.pointerId);
+  if(!a){
+    if(e.pointerType === 'mouse' && modo === 'construir' && !manip){
+      const c = celulaAlvo(e.clientX, e.clientY);
+      if(c){ fantasma.visible = true; posFantasma(c.novo, c.sz); }
+      else fantasma.visible = false;
+    }
+    return;
+  }
+  const dx = e.clientX - a.x, dy = e.clientY - a.y;
+  if(Math.hypot(dx,dy) > 6) arrastou = true;
+  a.x = e.clientX; a.y = e.clientY;
+  if(manip && ativos.size === 1){                       // manuseio: arrastar só no desktop (mouse)
+    if(arrastou && e.pointerType==='mouse'){ const pt=pontoChao(e.clientX, e.clientY); if(pt) moverManipPara(pt); }
+    return;                                             // no toque, posicionar é por toque (pointerup)
+  }
+  if(ativos.size === 1 && arrastou){
+    if(a.botao === 2){ moverVista(dx, dy); }
+    else { teta += dx*0.008; fi = Math.min(Math.max(fi - dy*0.008, 0.15), 1.52); posCam(); }
+  } else if(ativos.size === 2 && gesto){
+    const p = [...ativos.values()];
+    const d  = Math.hypot(p[0].x-p[1].x, p[0].y-p[1].y);
+    const mx = (p[0].x+p[1].x)/2, my = (p[0].y+p[1].y)/2;
+    if(gesto.d > 0) raio = Math.min(Math.max(raio * gesto.d/d, 6), 60);
+    moverVista(mx - gesto.mx, my - gesto.my);
+    gesto = {d, mx, my};
+  }
+});
+renderer.domElement.addEventListener('pointerup', e=>{
+  const houve = ativos.size;
+  ativos.delete(e.pointerId);
+  if(ativos.size < 2) gesto = null;
+  if(houve !== 1 || arrastou) return;
+  if(manip){                                            // toque no destino → posiciona a peça
+    const hit = pontoCena(e.clientX, e.clientY);
+    if(hit) posicionarManip(hit.x, hit.z, hit.topY);
+    return;
+  }
+  const c = celulaAlvo(e.clientX, e.clientY);
+  if(modo === 'mover'){
+    if(c && c.alvo != null){
+      const b = blocos.get(c.alvo);
+      if(b && b.peca>0) iniciarManip(b.peca);
+      else toast('Esse bloco está solto — use "Formar peça" antes de mover');
+    }
+    return;
+  }
+  if(!c) return;
+  if(modo === 'inspecionar' && c.alvo != null){ inspecionar(c.alvo); return; }
+  const remover = (e.button === 2) || modo === 'remover';
+  if(remover){ if(c.alvo != null){ delBloco(c.alvo); atualizar(); } return; }
+  if(addBloco(c.novo[0], c.novo[1], c.novo[2], c.sz, matSel, 0)) atualizar();
+});
+renderer.domElement.addEventListener('pointercancel', e=>ativos.delete(e.pointerId));
+renderer.domElement.addEventListener('contextmenu', e=>e.preventDefault());
+renderer.domElement.addEventListener('wheel', e=>{
+  raio = Math.min(Math.max(raio * (1 + Math.sign(e.deltaY)*0.08), 6), 60); posCam();
+}, {passive:true});
+
+addEventListener('resize', ()=>{
+  camera.aspect = innerWidth/innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+/* ================= LOOP ================= */
+const relogio = new THREE.Clock();
+function animar(){
+  requestAnimationFrame(animar);
+  const dt = Math.min(relogio.getDelta(), 0.05);
+  mundo.step(1/60, dt, 4);
+  for(let i=escombros.length-1; i>=0; i--){
+    const d = escombros[i], p = d.corpo.position;
+    d.mesh.position.copy(p);
+    d.mesh.quaternion.copy(d.corpo.quaternion);
+    if(p.y < -10 || Math.abs(p.x) > 22 || Math.abs(p.z) > 22) removerEscombro(i);
+  }
+  renderer.render(scene, camera);
+}
+
+montarChips(); hud(); animar();
+</script>
+</body>
+</html>
