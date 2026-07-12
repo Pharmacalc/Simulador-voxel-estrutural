@@ -60,6 +60,9 @@
   #tamanhos button{flex:1;background:transparent;border:1px solid var(--linha);
     border-radius:7px;color:var(--texto);font-size:12px;padding:6px 8px;cursor:pointer}
   #tamanhos button.ativo{background:var(--acao);border-color:var(--acao);color:#1B2126;font-weight:600}
+  #paleta{display:none;gap:6px;flex-wrap:wrap;margin-bottom:7px}
+  #paleta .swatch{width:24px;height:24px;border-radius:6px;border:2px solid #0003;cursor:pointer;padding:0}
+  #paleta .swatch.ativo{border-color:var(--texto);box-shadow:0 0 0 2px var(--acao)}
 
   /* ---- barra de manuseio de peça (contextual) ---- */
   #manip{top:56px;left:50%;transform:translateX(-50%);display:none;gap:6px;padding:6px}
@@ -149,10 +152,12 @@
 
   <div id="materiais" class="painel">
     <div id="tamanhos">
-      <button data-sz="2" class="ativo">◻ Cubo 0,5 m</button>
-      <button data-sz="1">▫ Cubo 0,25 m</button>
+      <button data-sz="1">▫ 0,125 m</button>
+      <button data-sz="2" class="ativo">◻ 0,25 m</button>
+      <button data-sz="4">◼ 0,5 m</button>
     </div>
     <div id="chips"></div>
+    <div id="paleta"></div>
     <div id="props"></div>
   </div>
 </div>
@@ -196,18 +201,30 @@ const MAT = {
     nota:'a junta de argamassa governa: quase nenhuma tração'},
   aco:{nome:'Aço estrutural', cor:0x5E6E7E, rho:7850, fc:250e6, ft:250e6,
     nota:'dúctil e isotrópico — resiste igual em todas as direções'},
-  vidro:{nome:'Vidro recozido', cor:0x9FD3DA, rho:2500, fc:100e6, ft:2e6, alfa:0.55,
+  plastico:{nome:'Plástico (acrílico)', cor:0x3B6FB0, rho:1150, fc:80e6, ft:60e6,
+    nota:'leve e tenaz; escolha a cor na paleta',
+    cores:[
+      {nome:'vermelho', cor:0xC94436},{nome:'laranja', cor:0xD98A3C},
+      {nome:'amarelo', cor:0xE0B93C},{nome:'verde', cor:0x4C9A5A},
+      {nome:'ciano', cor:0x3FA9B8},{nome:'azul', cor:0x3B6FB0},
+      {nome:'roxo', cor:0x8256A8},{nome:'rosa', cor:0xC85A93},
+      {nome:'preto', cor:0x2B2F33},{nome:'branco', cor:0xE4E7EA}
+    ]},
+  vidro:{nome:'Vidro recozido', cor:0x9FD3DA, rho:2500, fc:100e6, ft:2e6, alfa:0.5,
     nota:'frágil: microdefeitos limitam a tração real'},
+  vidrofume:{nome:'Vidro fumê', cor:0x39474C, rho:2500, fc:100e6, ft:2e6, alfa:0.78,
+    nota:'vidro escuro; mesma fragilidade, mais opaco'},
   gelo:{nome:'Gelo', cor:0xCFEBF5, rho:917,  fc:5e6,   ft:0.7e6, alfa:0.85,
     nota:'fraco e quebradiço — construa por sua conta e risco'}
 };
+function corPadrao(mat){ const m=MAT[mat]; return m.cores ? m.cores[0].cor : m.cor; }
 
 /* ================= CONSTANTES ================= */
 const S = 0.5;                 // passo da grade de exibição (m)
-const B = 0.25;                // aresta base dos blocos (grade fina, m)
+const B = 0.125;               // aresta base dos blocos (grade fina, m) — 1 célula = 0,125 m
 const G = 9.81;
 const GRID = 26;               // divisões da grade de exibição (13 m)
-const FGRID = 26, FALT = 60;   // meia-largura e altura do canteiro em células finas
+const FGRID = 52, FALT = 120;  // meia-largura (6,5 m) e altura (15 m) do canteiro em células de 0,125 m
 
 /* ================= CENA ================= */
 const scene = new THREE.Scene();
@@ -262,9 +279,17 @@ const occ = new Map();        // "fx,fy,fz" -> id
 let seq = 0, pecaSeq = 0;
 let simular = false, manip = null;
 const grupo = new THREE.Group(); scene.add(grupo);
-const geo1 = new THREE.BoxGeometry(B*0.97, B*0.97, B*0.97), ar1 = new THREE.EdgesGeometry(geo1);
-const geo2 = new THREE.BoxGeometry(2*B*0.985, 2*B*0.985, 2*B*0.985), ar2 = new THREE.EdgesGeometry(geo2);
-let modo = 'construir', matSel = 'madeira', tamSel = 2, heatmap = false;
+/* geometria/arestas por tamanho (1=0,125 · 2=0,25 · 4=0,5 m), com folga visual fixa */
+const GAP = 0.008;
+const GEOMS = {};
+function geomDe(sz){
+  if(!GEOMS[sz]){
+    const cell=sz*B, g=cell-GAP, geo=new THREE.BoxGeometry(g,g,g);
+    GEOMS[sz]={geo, ar:new THREE.EdgesGeometry(geo), fill:cell/g};
+  }
+  return GEOMS[sz];
+}
+let modo = 'construir', matSel = 'madeira', corSel = corPadrao('madeira'), tamSel = 2, heatmap = false;
 let utilRes = new Map();
 const escombros = [];
 const DIRS = [[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1]];
@@ -272,17 +297,19 @@ const K = (x,y,z)=>x+','+y+','+z;
 const cells = (o,sz)=>{ const a=[]; for(let x=0;x<sz;x++)for(let y=0;y<sz;y++)for(let z=0;z<sz;z++) a.push([o[0]+x,o[1]+y,o[2]+z]); return a; };
 const centro = b=>[(b.o[0]+b.sz/2)*B, (b.o[1]+b.sz/2)*B, (b.o[2]+b.sz/2)*B];
 
-function addBloco(fx,fy,fz,sz,mat,peca=0){
+function addBloco(fx,fy,fz,sz,mat,peca=0,cor=null){
   const o=[fx,fy,fz];
   for(const [x,y,z] of cells(o,sz)){
     if(y<0 || y>=FALT || x< -FGRID || x>=FGRID || z< -FGRID || z>=FGRID) return false;
     if(occ.has(K(x,y,z))) return false;                 // sem sobreposição
   }
   const id=++seq, m=MAT[mat], L=sz*B, c=centro({o,sz});
-  const mesh=new THREE.Mesh(sz===2?geo2:geo1, new THREE.MeshLambertMaterial({
-    color:m.cor, transparent:!!m.alfa, opacity:m.alfa||1 }));
+  const corFinal = (cor==null) ? corPadrao(mat) : cor;
+  const gd=geomDe(sz);
+  const mesh=new THREE.Mesh(gd.geo, new THREE.MeshLambertMaterial({
+    color:corFinal, transparent:!!m.alfa, opacity:m.alfa||1 }));
   mesh.position.set(c[0],c[1],c[2]);
-  const edge=new THREE.LineSegments(sz===2?ar2:ar1,
+  const edge=new THREE.LineSegments(gd.ar,
     new THREE.LineBasicMaterial({color:0x000000, transparent:true, opacity:0.18}));
   edge.visible = (peca===0);           // peça formada usa contorno mesclado
   mesh.add(edge);
@@ -292,7 +319,7 @@ function addBloco(fx,fy,fz,sz,mat,peca=0){
     shape:new CANNON.Box(new CANNON.Vec3(L/2,L/2,L/2)),
     position:new CANNON.Vec3(c[0],c[1],c[2])});
   mundo.addBody(corpo);
-  blocos.set(id, {mat, sz, o, peca, mesh, edge, corpo, w:m.rho*L*L*L*G});
+  blocos.set(id, {mat, sz, o, peca, cor:corFinal, mesh, edge, corpo, w:m.rho*L*L*L*G});
   for(const [x,y,z] of cells(o,sz)) occ.set(K(x,y,z), id);
   return true;
 }
@@ -446,7 +473,7 @@ function pintar(){
       b.mesh.material.opacity = 1; b.mesh.material.transparent = false;
     } else {
       const m = MAT[b.mat];
-      b.mesh.material.color.setHex(m.cor);
+      b.mesh.material.color.setHex(b.cor);
       b.mesh.material.transparent = !!m.alfa;
       b.mesh.material.opacity = m.alfa || 1;
     }
@@ -493,8 +520,7 @@ function reconstruirArestas(){
     b.edge.visible = (b.peca===0);
     // peça formada: preenche a célula inteira (sem folga → some a "aresta" entre blocos);
     // bloco solto: mantém a folga da geometria (grade visível para construir).
-    const fill = b.sz===2 ? 1/0.985 : 1/0.97;
-    b.mesh.scale.setScalar(b.peca>0 ? fill : 1);
+    b.mesh.scale.setScalar(b.peca>0 ? geomDe(b.sz).fill : 1);
     if(b.peca>0){
       let F=porPeca.get(b.peca); if(!F){ F=new Set(); porPeca.set(b.peca,F); }
       for(const [x,y,z] of cells(b.o,b.sz)) F.add(x+','+y+','+z);
@@ -526,18 +552,34 @@ function hud(){
   el.style.color = pico>0.8 ? 'var(--falha)' : pico>0.5 ? 'var(--alerta)' : 'var(--ok)';
 }
 
+function hex(n){ return '#'+n.toString(16).padStart(6,'0'); }
+function corAtual(){ return MAT[matSel].cores ? corSel : MAT[matSel].cor; }
 function montarChips(){
   const box = document.getElementById('chips');
   for(const id in MAT){
     const b = document.createElement('button');
     b.className = 'chip' + (id===matSel?' ativo':'');
-    b.innerHTML = `<span class="cor" style="background:#${MAT[id].cor.toString(16).padStart(6,'0')}"></span>${MAT[id].nome}`;
-    b.onclick = ()=>{ matSel = id;
+    b.innerHTML = `<span class="cor" style="background:${hex(corPadrao(id))}"></span>${MAT[id].nome}`;
+    b.onclick = ()=>{ matSel = id; corSel = corPadrao(id);
       box.querySelectorAll('.chip').forEach(c=>c.classList.remove('ativo'));
-      b.classList.add('ativo'); props(); };
+      b.classList.add('ativo'); props(); montarPaleta(); };
     box.appendChild(b);
   }
-  props();
+  props(); montarPaleta();
+}
+function montarPaleta(){
+  const box = document.getElementById('paleta'), m = MAT[matSel];
+  if(!m.cores){ box.style.display='none'; box.innerHTML=''; return; }
+  box.style.display='flex'; box.innerHTML='';
+  for(const c of m.cores){
+    const s=document.createElement('button');
+    s.className='swatch'+(c.cor===corSel?' ativo':'');
+    s.style.background=hex(c.cor); s.title=c.nome;
+    s.onclick=()=>{ corSel=c.cor;
+      box.querySelectorAll('.swatch').forEach(x=>x.classList.remove('ativo'));
+      s.classList.add('ativo'); };
+    box.appendChild(s);
+  }
 }
 function props(){
   const m = MAT[matSel];
@@ -589,7 +631,7 @@ function setModo(m){
 function baseDaPeca(pid){
   const membros=[...blocos.values()].filter(b=>b.peca===pid);
   const minc=[Math.min(...membros.map(b=>b.o[0])),Math.min(...membros.map(b=>b.o[1])),Math.min(...membros.map(b=>b.o[2]))];
-  return membros.map(b=>({ddx:b.o[0]-minc[0], ddy:b.o[1]-minc[1], ddz:b.o[2]-minc[2], sz:b.sz, mat:b.mat}));
+  return membros.map(b=>({ddx:b.o[0]-minc[0], ddy:b.o[1]-minc[1], ddz:b.o[2]-minc[2], sz:b.sz, mat:b.mat, cor:b.cor}));
 }
 function pecaSelecionada(){
   if(manip) return manip.base;                       // peça erguida no manuseio
@@ -676,12 +718,12 @@ function transformar(base, rot, anchor){
   const placed = base.map(bl=>{
     let cx=bl.ddx+bl.sz/2, cz=bl.ddz+bl.sz/2;
     for(let r=0;r<rot;r++){ const nx=cz, nz=-cx; cx=nx; cz=nz; }
-    return {ox:Math.round(cx-bl.sz/2), oy:bl.ddy, oz:Math.round(cz-bl.sz/2), sz:bl.sz, mat:bl.mat};
+    return {ox:Math.round(cx-bl.sz/2), oy:bl.ddy, oz:Math.round(cz-bl.sz/2), sz:bl.sz, mat:bl.mat, cor:bl.cor};
   });
   const minx=Math.min(...placed.map(p=>p.ox));
   const minz=Math.min(...placed.map(p=>p.oz));
   const miny=Math.min(...placed.map(p=>p.oy));
-  return placed.map(p=>({o:[p.ox-minx+anchor[0], p.oy-miny+anchor[1], p.oz-minz+anchor[2]], sz:p.sz, mat:p.mat}));
+  return placed.map(p=>({o:[p.ox-minx+anchor[0], p.oy-miny+anchor[1], p.oz-minz+anchor[2]], sz:p.sz, mat:p.mat, cor:p.cor}));
 }
 let ghostMeshes=[];
 function limparGhost(){ for(const m of ghostMeshes) scene.remove(m); ghostMeshes=[]; }
@@ -706,7 +748,7 @@ function atualizarGhost(){
   const cor = valido? 0x4CAF7A : 0xD3442C;
   for(const it of lista){
     const c=centro({o:it.o,sz:it.sz});
-    const m=new THREE.Mesh(it.sz===2?geo2:geo1,
+    const m=new THREE.Mesh(geomDe(it.sz).geo,
       new THREE.MeshBasicMaterial({color:cor, transparent:true, opacity:0.55}));
     m.position.set(c[0],c[1],c[2]); scene.add(m); ghostMeshes.push(m);
   }
@@ -716,9 +758,9 @@ function iniciarManip(peca){
   if(manip) return;
   const ids=[]; for(const [id,b] of blocos) if(b.peca===peca) ids.push(id);
   if(!ids.length) return;
-  const orig=ids.map(id=>{const b=blocos.get(id); return {o:[...b.o], sz:b.sz, mat:b.mat};});
+  const orig=ids.map(id=>{const b=blocos.get(id); return {o:[...b.o], sz:b.sz, mat:b.mat, cor:b.cor};});
   const minc=[Math.min(...orig.map(o=>o.o[0])), Math.min(...orig.map(o=>o.o[1])), Math.min(...orig.map(o=>o.o[2]))];
-  const base=orig.map(o=>({ddx:o.o[0]-minc[0], ddy:o.o[1]-minc[1], ddz:o.o[2]-minc[2], sz:o.sz, mat:o.mat}));
+  const base=orig.map(o=>({ddx:o.o[0]-minc[0], ddy:o.o[1]-minc[1], ddz:o.o[2]-minc[2], sz:o.sz, mat:o.mat, cor:o.cor}));
   for(const id of ids) delBloco(id);
   manip={peca, base, rot:0, anchor:[...minc], orig, valido:true};
   document.getElementById('manip').classList.add('on');
@@ -730,12 +772,12 @@ function confirmarManip(){
   if(!manip) return;
   if(!manip.valido){ toast('Encaixe inválido: há sobreposição'); return; }
   const lista=transformar(manip.base, manip.rot, manip.anchor);
-  for(const it of lista) addBloco(it.o[0],it.o[1],it.o[2],it.sz,it.mat,manip.peca);
+  for(const it of lista) addBloco(it.o[0],it.o[1],it.o[2],it.sz,it.mat,manip.peca,it.cor);
   fimManip(); toast('Peça encaixada');
 }
 function cancelarManip(){
   if(!manip) return;
-  for(const it of manip.orig) addBloco(it.o[0],it.o[1],it.o[2],it.sz,it.mat,manip.peca);
+  for(const it of manip.orig) addBloco(it.o[0],it.o[1],it.o[2],it.sz,it.mat,manip.peca,it.cor);
   fimManip();
 }
 function fimManip(){
@@ -805,22 +847,21 @@ document.getElementById('bDemo').onclick = ()=>{
   limparTudo();
   simular = true;
   const bs=document.getElementById('bSim'); bs.classList.add('ligado'); bs.textContent='⏸ Voltar à montagem';
-  const P = (x,y,z,mat)=>addBloco(2*x, 2*y, 2*z, 2, mat);
+  const P = (x,y,z,mat)=>addBloco(4*x, 4*y, 4*z, 4, mat);   // blocos de 0,5 m (sz 4)
   for(let y=0;y<7;y++) P(-3,y,0,'concreto');
   for(let x=-2;x<=5;x++) P(x,6,0,'tijolo');            // balanço alvenaria: quebra
   for(let y=0;y<7;y++) P(4,y,3,'madeira');
   for(let x=4;x>=-4;x--) P(x,6,3,'madeira');           // balanço madeira: aguenta
-  for(let i=0;i<6;i++) for(let j=0;j<2;j++) addBloco(-8+i, 14, 6+j, 1, 'aco');
+  for(let i=0;i<6;i++) for(let j=0;j<2;j++) addBloco(-16+2*i, 28, 12+2*j, 2, 'aco'); // friso 0,25 m
   rodarFisica();
 };
 
 const ray = new THREE.Raycaster(), ponteiro = new THREE.Vector2();
-const fantasma = new THREE.Mesh(new THREE.BoxGeometry(1,1,1),
+const fantasma = new THREE.Mesh(geomDe(2).geo,
   new THREE.MeshBasicMaterial({color:0xDE8F3C, transparent:true, opacity:0.35}));
 fantasma.visible = false; scene.add(fantasma);
 function posFantasma(o, sz){
-  const L = sz*B;
-  fantasma.scale.set(L*0.99, L*0.99, L*0.99);
+  fantasma.geometry = geomDe(sz).geo;
   fantasma.position.set((o[0]+sz/2)*B, (o[1]+sz/2)*B, (o[2]+sz/2)*B);
 }
 function celulaAlvo(cx, cy){
@@ -923,7 +964,7 @@ renderer.domElement.addEventListener('pointerup', e=>{
   if(modo === 'inspecionar' && c.alvo != null){ inspecionar(c.alvo); return; }
   const remover = (e.button === 2) || modo === 'remover';
   if(remover){ if(c.alvo != null){ delBloco(c.alvo); atualizar(); } return; }
-  if(addBloco(c.novo[0], c.novo[1], c.novo[2], c.sz, matSel, 0)) atualizar();
+  if(addBloco(c.novo[0], c.novo[1], c.novo[2], c.sz, matSel, 0, corAtual())) atualizar();
 });
 renderer.domElement.addEventListener('pointercancel', e=>ativos.delete(e.pointerId));
 renderer.domElement.addEventListener('contextmenu', e=>e.preventDefault());
