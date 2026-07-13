@@ -93,6 +93,21 @@
   #bcLista .del{width:38px;border:1px solid var(--linha);border-radius:7px;background:transparent;
     color:var(--falha);cursor:pointer;font-size:12px}
   #bcLista .vazio{font-family:var(--mono);font-size:11px;color:var(--texto2);padding:6px 2px}
+  #banco .secao{font-family:var(--mono);font-size:9.5px;letter-spacing:.1em;color:var(--texto2);
+    margin:6px 0 5px;text-transform:uppercase}
+  #banco .linhaIO{display:flex;gap:5px;margin-bottom:4px}
+  #banco .linhaIO button{flex:1;background:transparent;border:1px solid var(--linha);border-radius:7px;
+    color:var(--texto);font-size:12px;padding:8px;cursor:pointer}
+  #cargas{display:none;margin-bottom:7px}
+  #cargas.on{display:block}
+  #cargasBtns{display:flex;gap:5px;flex-wrap:wrap;margin:4px 0}
+  #cargasBtns button{flex:1;min-width:52px;background:transparent;border:1px solid var(--linha);
+    border-radius:7px;color:var(--texto);font-size:11.5px;padding:6px 4px;cursor:pointer}
+  #cargasBtns button.ativo{background:var(--falha);border-color:var(--falha);color:#fff}
+  #cargasBtns button[data-kg="0"].ativo{background:var(--texto2);border-color:var(--texto2);color:#12161A}
+  #cargas .dica{font-family:var(--mono);font-size:9.5px;color:var(--texto2);line-height:1.4}
+  button.desativado{opacity:.35}
+  #modos button[data-m="carga"].ativo{background:var(--falha);border-color:var(--falha);color:#fff}
 
   #inspecao{bottom:96px;left:50%;transform:translateX(-50%);padding:10px 14px;
     font-family:var(--mono);font-size:11.5px;line-height:1.7;display:none;min-width:230px}
@@ -134,6 +149,7 @@
       <button data-m="construir" class="ativo">▦ Construir</button>
       <button data-m="remover">✕ Apagar bloco</button>
       <button data-m="mover">✥ Mover peça</button>
+      <button data-m="carga">◉ Carga</button>
       <button data-m="inspecionar">⌖ Inspecionar</button>
     </div>
     <div id="pecas" class="painel">
@@ -141,10 +157,12 @@
       <button id="bFormar">⬡ Formar peça</button>
       <button id="bCopiar">⧉ Copiar peça</button>
       <button id="bColar">⿻ Colar peça</button>
-      <button id="bBanco">☰ Banco de peças</button>
+      <button id="bBanco">☰ Banco / arquivos</button>
       <button id="bSim">▶ Simular física</button>
     </div>
     <div id="acoes" class="painel">
+      <button id="bUndo">↶ Desfazer</button>
+      <button id="bRedo">↷ Refazer</button>
       <button id="bTensao">Raio-X de tensões</button>
       <button id="bDemo">Demonstração</button>
       <button id="bLimpar">Limpar tudo</button>
@@ -152,6 +170,17 @@
   </div>
 
   <div id="materiais" class="painel">
+    <div id="cargas">
+      <span class="sub">CARGA DE TESTE</span>
+      <div id="cargasBtns">
+        <button data-kg="50">50 kg</button>
+        <button data-kg="100" class="ativo">100 kg</button>
+        <button data-kg="200">200 kg</button>
+        <button data-kg="500">500 kg</button>
+        <button data-kg="0">remover</button>
+      </div>
+      <div class="dica">toque num bloco para pôr/tirar carga · simule para ver falhar</div>
+    </div>
     <div id="tamanhos">
       <button data-sz="1">▫ 0,125 m</button>
       <button data-sz="2" class="ativo">◻ 0,25 m</button>
@@ -177,7 +206,14 @@
 <div id="aviso" class="painel">⚠ colapso estrutural</div>
 
 <div id="banco" class="painel">
-  <div class="cab">BANCO DE PEÇAS <span id="bcFechar">✕</span></div>
+  <div class="cab">BANCO / ARQUIVOS <span id="bcFechar">✕</span></div>
+  <div class="secao">construção inteira</div>
+  <div class="linhaIO">
+    <button id="bcExport">⭳ Exportar .json</button>
+    <button id="bcImport">⭱ Importar .json</button>
+  </div>
+  <input id="arqCena" type="file" accept=".json,application/json" style="display:none">
+  <div class="secao">peças salvas</div>
   <button id="bcSalvar">＋ Salvar peça selecionada</button>
   <div id="bcLista"></div>
 </div>
@@ -322,7 +358,7 @@ function addBloco(fx,fy,fz,sz,mat,peca=0,cor=null){
     shape:new CANNON.Box(new CANNON.Vec3(L/2,L/2,L/2)),
     position:new CANNON.Vec3(c[0],c[1],c[2])});
   mundo.addBody(corpo);
-  blocos.set(id, {mat, sz, o, peca, cor:corFinal, mesh, edge, corpo, w:m.rho*L*L*L*G});
+  blocos.set(id, {mat, sz, o, peca, cor:corFinal, carga:0, mesh, edge, corpo, w:m.rho*L*L*L*G});
   for(const [x,y,z] of cells(o,sz)) occ.set(K(x,y,z), id);
   return true;
 }
@@ -386,7 +422,7 @@ function resolver(){
   }
 
   const N=new Map(), M=new Map();
-  for(const id of ordem){ N.set(id, blocos.get(id).w); M.set(id,0); }
+  for(const id of ordem){ const b=blocos.get(id); N.set(id, b.w + (b.carga||0)*G); M.set(id,0); }
   for(let i=ordem.length-1; i>=0; i--){
     const n=ordem[i], p=pai.get(n);
     if(p===undefined) continue;
@@ -414,7 +450,7 @@ function resolver(){
 
 /* avaliar = calcula tensões sem colapsar (montagem congelada);
    rodarFisica = avalia e derruba soltos/falhas em cascata (modo simular). */
-function avaliar(){ const r=resolver(); utilRes=r.res; pintar(); reconstruirArestas(); hud(); }
+function avaliar(){ const r=resolver(); utilRes=r.res; pintar(); reconstruirArestas(); atualizarSetas(); hud(); autosalvar(); }
 function atualizar(){ if(simular) rodarFisica(); else avaliar(); }
 
 let fisicaAgendada = null;
@@ -600,6 +636,7 @@ function inspecionar(id){
   document.getElementById('iCorpo').innerHTML =
     `<b>${m.nome}</b> · cubo ${(b.sz*B).toString().replace('.',',')} m` +
     (b.peca>0 ? ` · peça ${b.peca}` : '') + `<br>` +
+    (b.carga ? `<span style="color:var(--falha)">carga de teste: <b>${b.carga} kg</b></span><br>` : '') +
     `carga axial: <b>${r ? (r.N/1000).toFixed(2).replace('.',',') : '0'} kN</b>` +
     (r && r.tracao ? ' <span style="color:var(--alerta)">(tração)</span>' : '') + `<br>` +
     `momento fletor: <b>${r ? (r.M/1000).toFixed(2).replace('.',',') : '0'} kN·m</b><br>` +
@@ -618,18 +655,20 @@ function toast(msg){
 function formar(){
   const ids=[]; for(const [id,b] of blocos) if(b.peca===0) ids.push(id);
   if(!ids.length){ toast('Nada para formar — construa blocos soltos primeiro'); return; }
+  pushUndo();
   const pid=++pecaSeq;
   for(const id of ids) blocos.get(id).peca=pid;
-  reconstruirArestas(); hud();
+  reconstruirArestas(); hud(); autosalvar();
   toast(`Peça ${pid} formada (${ids.length} blocos). Use "Mover peça" para encaixá-la.`);
 }
 
 /* ---- cópia, cola e banco de peças ---- */
-let clip = null;
+let clip = null, manipUndo = null;
 const BANCO_KEY = 'voxelBanco_v1';
 function setModo(m){
   modo=m; fantasma.visible=false;
   document.querySelectorAll('#modos button').forEach(x=>x.classList.toggle('ativo', x.dataset.m===m));
+  document.getElementById('cargas').classList.toggle('on', m==='carga');
 }
 function baseDaPeca(pid){
   const membros=[...blocos.values()].filter(b=>b.peca===pid);
@@ -644,6 +683,7 @@ function pecaSelecionada(){
 }
 function iniciarManipDeBase(base){
   if(manip) cancelarManip();
+  manipUndo = serializar();
   setModo('mover');
   const pid=++pecaSeq;
   manip={peca:pid, base:base.map(x=>({...x})), M:IDENT, anchor:[0,0,0], orig:[], valido:true};
@@ -693,6 +733,90 @@ function renderBanco(){
     del.onclick=()=>{ const a=lerBanco(); a.splice(i,1); gravarBanco(a); renderBanco(); };
     row.append(load, del); box.append(row);
   });
+}
+
+/* ================= CENA: serialização, autosave, exportar/importar ================= */
+const CENA_KEY = 'voxelCena_v1';
+function serializar(){
+  return {v:2, base:B, pecaSeq, blocos:[...blocos.values()].map(b=>(
+    {x:b.o[0],y:b.o[1],z:b.o[2],sz:b.sz,mat:b.mat,cor:b.cor,peca:b.peca,carga:b.carga||0}))};
+}
+function restaurarCena(d){
+  if(manip){ manip=null; limparGhost(); document.getElementById('manip').classList.remove('on'); manipUndo=null; }
+  if(simular){ simular=false; clearTimeout(fisicaAgendada);
+    const bs=document.getElementById('bSim'); bs.classList.remove('ligado'); bs.textContent='▶ Simular física';
+    document.getElementById('aviso').style.display='none'; }
+  for(const id of [...blocos.keys()]) delBloco(id);
+  while(escombros.length) removerEscombro(0);
+  limparSetas();
+  pecaSeq = d.pecaSeq||0;
+  for(const s of (d.blocos||[])){
+    if(addBloco(s.x,s.y,s.z,s.sz,s.mat,s.peca||0, (s.cor!=null?s.cor:null))){
+      if(s.carga){ const id=occ.get(K(s.x,s.y,s.z)); if(id) blocos.get(id).carga=s.carga; }
+    }
+  }
+  utilRes=new Map(); avaliar();
+}
+let salvarT=null;
+function autosalvar(){
+  clearTimeout(salvarT);
+  salvarT=setTimeout(()=>{ try{ localStorage.setItem(CENA_KEY, JSON.stringify(serializar())); }catch(e){} }, 400);
+}
+function exportarCena(){
+  const blob=new Blob([JSON.stringify(serializar())], {type:'application/json'});
+  const url=URL.createObjectURL(blob);
+  const a=document.createElement('a'); a.href=url; a.download='construcao-voxel.json';
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url), 1000);
+  toast('Construção exportada (.json)');
+}
+function importarCena(file){
+  const rd=new FileReader();
+  rd.onload=()=>{ try{ const d=JSON.parse(rd.result);
+      if(!d||!Array.isArray(d.blocos)) throw 0;
+      pushUndo(); restaurarCena(d); toast('Construção importada');
+    }catch(e){ toast('Arquivo inválido'); } };
+  rd.readAsText(file);
+}
+
+/* ================= DESFAZER / REFAZER (snapshots da cena) ================= */
+let undoStack=[], redoStack=[];
+function pushUndo(){ undoStack.push(serializar()); if(undoStack.length>40) undoStack.shift(); redoStack.length=0; botoesUndo(); }
+function desfazer(){
+  if(manip) cancelarManip();
+  if(!undoStack.length){ toast('Nada para desfazer'); return; }
+  redoStack.push(serializar()); restaurarCena(undoStack.pop()); botoesUndo();
+}
+function refazer(){
+  if(manip) cancelarManip();
+  if(!redoStack.length){ toast('Nada para refazer'); return; }
+  undoStack.push(serializar()); restaurarCena(redoStack.pop()); botoesUndo();
+}
+function botoesUndo(){
+  document.getElementById('bUndo').classList.toggle('desativado', !undoStack.length);
+  document.getElementById('bRedo').classList.toggle('desativado', !redoStack.length);
+}
+
+/* ================= CARGAS DE TESTE (força externa num nó) ================= */
+let cargaSel = 100;                       // kg (0 = remover)
+const setasCarga = new Map();             // id -> ArrowHelper
+function limparSetas(){ for(const s of setasCarga.values()) scene.remove(s); setasCarga.clear(); }
+function atualizarSetas(){
+  limparSetas();
+  for(const [id,b] of blocos){
+    if(!b.carga) continue;
+    const c=centro(b), topo=(b.o[1]+b.sz)*B;
+    const len=Math.min(0.35 + b.carga/500*0.65, 1.3);
+    const arrow=new THREE.ArrowHelper(new THREE.Vector3(0,-1,0),
+      new THREE.Vector3(c[0], topo+len+0.04, c[2]), len, 0xD3442C, len*0.32, len*0.22);
+    scene.add(arrow); setasCarga.set(id, arrow);
+  }
+}
+function aplicarCarga(id){
+  const b=blocos.get(id); if(!b) return;
+  pushUndo();
+  b.carga = (cargaSel===0 || b.carga===cargaSel) ? 0 : cargaSel;   // kg; toque repetido remove
+  atualizar();
 }
 
 /* posicionar a peça por toque (sem arrastar) */
@@ -777,6 +901,7 @@ function iniciarManip(peca){
   if(manip) return;
   const ids=[]; for(const [id,b] of blocos) if(b.peca===peca) ids.push(id);
   if(!ids.length) return;
+  manipUndo = serializar();
   const orig=ids.map(id=>{const b=blocos.get(id); return {o:[...b.o], sz:b.sz, mat:b.mat, cor:b.cor};});
   const minc=[Math.min(...orig.map(o=>o.o[0])), Math.min(...orig.map(o=>o.o[1])), Math.min(...orig.map(o=>o.o[2]))];
   const base=orig.map(o=>({ddx:o.o[0]-minc[0], ddy:o.o[1]-minc[1], ddz:o.o[2]-minc[2], sz:o.sz, mat:o.mat, cor:o.cor}));
@@ -792,11 +917,13 @@ function confirmarManip(){
   if(!manip.valido){ toast('Encaixe inválido: há sobreposição'); return; }
   const lista=transformar(manip.base, manip.M, manip.anchor);
   for(const it of lista) addBloco(it.o[0],it.o[1],it.o[2],it.sz,it.mat,manip.peca,it.cor);
+  if(manipUndo){ undoStack.push(manipUndo); if(undoStack.length>40) undoStack.shift(); redoStack.length=0; botoesUndo(); manipUndo=null; }
   fimManip(); toast('Peça encaixada');
 }
 function cancelarManip(){
   if(!manip) return;
   for(const it of manip.orig) addBloco(it.o[0],it.o[1],it.o[2],it.sz,it.mat,manip.peca,it.cor);
+  manipUndo=null;
   fimManip();
 }
 function fimManip(){
@@ -836,7 +963,18 @@ document.getElementById('bBanco').onclick = ()=>{
 };
 document.getElementById('bcFechar').onclick = ()=>document.getElementById('banco').classList.remove('on');
 document.getElementById('bcSalvar').onclick = salvarPeca;
+document.getElementById('bcExport').onclick = exportarCena;
+document.getElementById('bcImport').onclick = ()=>document.getElementById('arqCena').click();
+document.getElementById('arqCena').onchange = e=>{ if(e.target.files[0]) importarCena(e.target.files[0]); e.target.value=''; };
+document.getElementById('bUndo').onclick = desfazer;
+document.getElementById('bRedo').onclick = refazer;
+document.querySelectorAll('#cargasBtns button').forEach(b=>{
+  b.onclick = ()=>{ cargaSel = +b.dataset.kg;
+    document.querySelectorAll('#cargasBtns button').forEach(x=>x.classList.remove('ativo'));
+    b.classList.add('ativo'); };
+});
 document.getElementById('bSim').onclick = e=>{
+  if(!simular) pushUndo();                              // permite desfazer um colapso
   simular = !simular;
   e.target.classList.toggle('ligado', simular);
   e.target.textContent = simular ? '⏸ Voltar à montagem' : '▶ Simular física';
@@ -856,14 +994,16 @@ document.getElementById('bTensao').onclick = e=>{
   if(heatmap){ const r=resolver(); utilRes=r.res; hud(); }
   pintar();
 };
-function limparTudo(){
-  if(manip) fimManip();
+function limparTudo(reg){
+  if(reg!==false) pushUndo();
+  if(manip){ manip=null; limparGhost(); document.getElementById('manip').classList.remove('on'); manipUndo=null; }
   for(const id of [...blocos.keys()]) delBloco(id);
   while(escombros.length) removerEscombro(0);
-  utilRes = new Map(); pecaSeq = 0; reconstruirArestas(); hud();
+  limparSetas();
+  utilRes = new Map(); pecaSeq = 0; reconstruirArestas(); hud(); autosalvar();
   document.getElementById('inspecao').style.display='none';
 }
-document.getElementById('bLimpar').onclick = limparTudo;
+document.getElementById('bLimpar').onclick = ()=>limparTudo();
 document.getElementById('bDemo').onclick = ()=>{
   limparTudo();
   simular = true;
@@ -983,9 +1123,14 @@ renderer.domElement.addEventListener('pointerup', e=>{
   }
   if(!c) return;
   if(modo === 'inspecionar' && c.alvo != null){ inspecionar(c.alvo); return; }
+  if(modo === 'carga'){ if(c.alvo != null) aplicarCarga(c.alvo); return; }
   const remover = (e.button === 2) || modo === 'remover';
-  if(remover){ if(c.alvo != null){ delBloco(c.alvo); atualizar(); } return; }
-  if(addBloco(c.novo[0], c.novo[1], c.novo[2], c.sz, matSel, 0, corAtual())) atualizar();
+  if(remover){ if(c.alvo != null){ pushUndo(); delBloco(c.alvo); atualizar(); } return; }
+  { const snap=serializar();
+    if(addBloco(c.novo[0], c.novo[1], c.novo[2], c.sz, matSel, 0, corAtual())){
+      undoStack.push(snap); if(undoStack.length>40) undoStack.shift(); redoStack.length=0; botoesUndo();
+      atualizar();
+    } }
 });
 renderer.domElement.addEventListener('pointercancel', e=>ativos.delete(e.pointerId));
 renderer.domElement.addEventListener('contextmenu', e=>e.preventDefault());
@@ -1014,7 +1159,12 @@ function animar(){
   renderer.render(scene, camera);
 }
 
-montarChips(); hud(); animar();
+montarChips(); hud();
+try{ const raw=localStorage.getItem(CENA_KEY);
+     if(raw){ const d=JSON.parse(raw); if(d && Array.isArray(d.blocos) && d.blocos.length) restaurarCena(d); }
+}catch(e){}
+botoesUndo();
+animar();
 </script>
 </body>
 </html>
