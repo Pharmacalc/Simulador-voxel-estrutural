@@ -65,10 +65,11 @@
   #paleta .swatch.ativo{border-color:var(--texto);box-shadow:0 0 0 2px var(--acao)}
 
   /* ---- barra de manuseio de peça (contextual) ---- */
-  #manip{top:56px;left:50%;transform:translateX(-50%);display:none;gap:6px;padding:6px}
+  #manip{top:56px;left:50%;transform:translateX(-50%);display:none;gap:6px;padding:6px;
+    flex-wrap:wrap;justify-content:center;max-width:92vw}
   #manip.on{display:flex}
   #manip button{background:transparent;border:1px solid var(--linha);border-radius:8px;
-    color:var(--texto);font-size:15px;width:42px;height:40px;cursor:pointer}
+    color:var(--texto);font-size:13px;width:40px;height:40px;cursor:pointer}
   #manip #mOk{border-color:var(--ok);color:var(--ok)}
   #manip #mNo{border-color:var(--falha);color:var(--falha)}
   #manip #mOk.off{opacity:.35}
@@ -163,7 +164,9 @@
 </div>
 
 <div id="manip" class="painel">
-  <button id="mRot" title="girar 90°">⟳</button>
+  <button id="mRot" title="girar (vertical)">↻Y</button>
+  <button id="mTipX" title="tombar frente/trás">↻X</button>
+  <button id="mTipZ" title="tombar lados">↻Z</button>
   <button id="mUp" title="subir">▲</button>
   <button id="mDown" title="descer">▼</button>
   <button id="mOk" title="encaixar">✓</button>
@@ -643,7 +646,7 @@ function iniciarManipDeBase(base){
   if(manip) cancelarManip();
   setModo('mover');
   const pid=++pecaSeq;
-  manip={peca:pid, base:base.map(x=>({...x})), rot:0, anchor:[0,0,0], orig:[], valido:true};
+  manip={peca:pid, base:base.map(x=>({...x})), M:IDENT, anchor:[0,0,0], orig:[], valido:true};
   const [W,D]=footprintManip(); manip.anchor=[-Math.floor(W/2), 0, -Math.floor(D/2)];
   document.getElementById('manip').classList.add('on');
   atualizarGhost();
@@ -657,7 +660,7 @@ function copiar(){
 function colar(){
   if(!clip){ toast('Nada copiado ainda'); return; }
   iniciarManipDeBase(clip);
-  toast('Cópia na mão: toque no destino · ⟳ girar · ▲▼ altura · ✓ encaixar');
+  toast('Cópia na mão: toque no destino · ↻ girar/tombar · ✓ encaixar');
 }
 
 function lerBanco(){ try{ return JSON.parse(localStorage.getItem(BANCO_KEY))||[]; }catch(e){ return []; } }
@@ -713,22 +716,38 @@ function pontoCena(cx,cy){
   return {x:h.point.x, z:h.point.z, topY:topo};
 }
 
-/* rotação 90° em torno da vertical: gira o centro de cada bloco (mantém alinhado à grade) */
-function transformar(base, rot, anchor){
+/* orientação como matriz 3×3 inteira; três eixos de rotação de 90° geram as 24 orientações */
+const IDENT=[[1,0,0],[0,1,0],[0,0,1]];
+const RY=[[0,0,1],[0,1,0],[-1,0,0]];   // girar (vertical):    (x,y,z)→(z,y,-x)
+const RX=[[1,0,0],[0,0,-1],[0,1,0]];   // tombar frente/trás:  (x,y,z)→(x,-z,y)
+const RZ=[[0,-1,0],[1,0,0],[0,0,1]];   // tombar lados:        (x,y,z)→(-y,x,z)
+function matMul(A,B){
+  const R=[[0,0,0],[0,0,0],[0,0,0]];
+  for(let i=0;i<3;i++)for(let j=0;j<3;j++){ let s=0; for(let k=0;k<3;k++) s+=A[i][k]*B[k][j]; R[i][j]=s; }
+  return R;
+}
+function aplicar(M,v){
+  return [M[0][0]*v[0]+M[0][1]*v[1]+M[0][2]*v[2],
+          M[1][0]*v[0]+M[1][1]*v[1]+M[1][2]*v[2],
+          M[2][0]*v[0]+M[2][1]*v[1]+M[2][2]*v[2]];
+}
+/* aplica a orientação ao centro de cada bloco (mantém alinhado à grade e inteiro) */
+function transformar(base, M, anchor){
   const placed = base.map(bl=>{
-    let cx=bl.ddx+bl.sz/2, cz=bl.ddz+bl.sz/2;
-    for(let r=0;r<rot;r++){ const nx=cz, nz=-cx; cx=nx; cz=nz; }
-    return {ox:Math.round(cx-bl.sz/2), oy:bl.ddy, oz:Math.round(cz-bl.sz/2), sz:bl.sz, mat:bl.mat, cor:bl.cor};
+    const c=[bl.ddx+bl.sz/2, bl.ddy+bl.sz/2, bl.ddz+bl.sz/2];
+    const r=aplicar(M,c);
+    return {ox:Math.round(r[0]-bl.sz/2), oy:Math.round(r[1]-bl.sz/2), oz:Math.round(r[2]-bl.sz/2),
+            sz:bl.sz, mat:bl.mat, cor:bl.cor};
   });
   const minx=Math.min(...placed.map(p=>p.ox));
-  const minz=Math.min(...placed.map(p=>p.oz));
   const miny=Math.min(...placed.map(p=>p.oy));
+  const minz=Math.min(...placed.map(p=>p.oz));
   return placed.map(p=>({o:[p.ox-minx+anchor[0], p.oy-miny+anchor[1], p.oz-minz+anchor[2]], sz:p.sz, mat:p.mat, cor:p.cor}));
 }
 let ghostMeshes=[];
 function limparGhost(){ for(const m of ghostMeshes) scene.remove(m); ghostMeshes=[]; }
 function footprintManip(){
-  const l=transformar(manip.base, manip.rot, [0,0,0]);
+  const l=transformar(manip.base, manip.M, [0,0,0]);
   let W=1,D=1; for(const it of l){ W=Math.max(W,it.o[0]+it.sz); D=Math.max(D,it.o[2]+it.sz); }
   return [W,D];
 }
@@ -739,7 +758,7 @@ function atualizarGhost(){
   manip.anchor[2]=Math.min(Math.max(manip.anchor[2],-FGRID),FGRID-D);
   manip.anchor[1]=Math.min(Math.max(manip.anchor[1],0),FALT-1);
   limparGhost();
-  const lista=transformar(manip.base, manip.rot, manip.anchor);
+  const lista=transformar(manip.base, manip.M, manip.anchor);
   let valido=true;
   for(const it of lista)
     for(const [x,y,z] of cells(it.o,it.sz))
@@ -762,16 +781,16 @@ function iniciarManip(peca){
   const minc=[Math.min(...orig.map(o=>o.o[0])), Math.min(...orig.map(o=>o.o[1])), Math.min(...orig.map(o=>o.o[2]))];
   const base=orig.map(o=>({ddx:o.o[0]-minc[0], ddy:o.o[1]-minc[1], ddz:o.o[2]-minc[2], sz:o.sz, mat:o.mat, cor:o.cor}));
   for(const id of ids) delBloco(id);
-  manip={peca, base, rot:0, anchor:[...minc], orig, valido:true};
+  manip={peca, base, M:IDENT, anchor:[...minc], orig, valido:true};
   document.getElementById('manip').classList.add('on');
   atualizarGhost();
   if(!simular) avaliar(); else rodarFisica();
-  toast('Toque no destino · ⟳ girar · ▲▼ altura · ✓ encaixar');
+  toast('Toque no destino · ↻Y/X/Z girar/tombar · ▲▼ altura · ✓');
 }
 function confirmarManip(){
   if(!manip) return;
   if(!manip.valido){ toast('Encaixe inválido: há sobreposição'); return; }
-  const lista=transformar(manip.base, manip.rot, manip.anchor);
+  const lista=transformar(manip.base, manip.M, manip.anchor);
   for(const it of lista) addBloco(it.o[0],it.o[1],it.o[2],it.sz,it.mat,manip.peca,it.cor);
   fimManip(); toast('Peça encaixada');
 }
@@ -824,7 +843,9 @@ document.getElementById('bSim').onclick = e=>{
   if(simular) rodarFisica();
   else { clearTimeout(fisicaAgendada); document.getElementById('aviso').style.display='none'; avaliar(); }
 };
-document.getElementById('mRot').onclick  = ()=>{ if(manip){ manip.rot=(manip.rot+1)%4; atualizarGhost(); } };
+document.getElementById('mRot').onclick  = ()=>{ if(manip){ manip.M=matMul(RY, manip.M); atualizarGhost(); } };
+document.getElementById('mTipX').onclick  = ()=>{ if(manip){ manip.M=matMul(RX, manip.M); atualizarGhost(); } };
+document.getElementById('mTipZ').onclick  = ()=>{ if(manip){ manip.M=matMul(RZ, manip.M); atualizarGhost(); } };
 document.getElementById('mUp').onclick   = ()=>{ if(manip){ manip.anchor[1]++; atualizarGhost(); } };
 document.getElementById('mDown').onclick = ()=>{ if(manip){ manip.anchor[1]--; atualizarGhost(); } };
 document.getElementById('mOk').onclick   = confirmarManip;
